@@ -284,8 +284,8 @@ function Test-GamePath {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
     $p = $Path.Trim().Trim('"')
-    $client = Join-Path $p 'game\citadel\bin\win64\client.dll'
-    $exe = Join-Path $p 'game\bin\win64\deadlock.exe'
+    $client = [System.IO.Path]::Combine($p, 'game\citadel\bin\win64\client.dll')
+    $exe = [System.IO.Path]::Combine($p, 'game\bin\win64\deadlock.exe')
     return (Test-Path -LiteralPath $client -PathType Leaf) -and (Test-Path -LiteralPath $exe -PathType Leaf)
 }
 
@@ -298,7 +298,7 @@ function Get-SteamLibraries {
     }
     if (-not [string]::IsNullOrWhiteSpace($steam)) {
         $libs += $steam
-        $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
+        $vdf = [System.IO.Path]::Combine($steam, 'steamapps\libraryfolders.vdf')
         if (Test-Path -LiteralPath $vdf) {
             try {
                 $text = Get-Content -LiteralPath $vdf -Raw -ErrorAction Stop
@@ -318,9 +318,17 @@ function Get-SteamLibraries {
 function Find-DeadlockInstalls {
     $found = @()
     foreach ($lib in Get-SteamLibraries) {
-        $candidate = Join-Path $lib 'steamapps\common\Deadlock'
-        if ((Test-GamePath -Path $candidate) -and ($found -notcontains $candidate)) {
-            $found += $candidate
+        try {
+            if ([string]::IsNullOrWhiteSpace($lib)) { continue }
+            $root = [System.IO.Path]::GetPathRoot($lib)
+            if ([string]::IsNullOrWhiteSpace($root)) { continue }
+            if (-not (Test-Path -LiteralPath $root -ErrorAction SilentlyContinue)) { continue }
+            $candidate = [System.IO.Path]::Combine($lib, 'steamapps\common\Deadlock')
+            if ((Test-GamePath -Path $candidate) -and ($found -notcontains $candidate)) {
+                $found += $candidate
+            }
+        } catch {
+            continue
         }
     }
     return @($found)
