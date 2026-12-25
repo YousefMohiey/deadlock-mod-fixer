@@ -24,7 +24,7 @@ Every move and edit is backed up first and can be undone from the tool.
 
 1. Download or extract this folder on the PC with Deadlock.
 2. Close Deadlock completely.
-3. Double-click **`Fix-DeadlockMods.cmd`**.
+3. Double-click **`Fix-DeadlockMods.cmd`** (not the `.ps1` file; running the `.ps1` directly can close before you see anything).
 4. Pick an option:
 
    - **1. Diagnose only** shows what is wrong without changing anything.
@@ -36,6 +36,15 @@ Every move and edit is backed up first and can be undone from the tool.
 After option 2 or 3, start Deadlock. If you want AMD-NR back, reinstall the current official AMDNR Launcher (0.3.5.144 / package 0.3.5.8.32 or newer) while Deadlock is closed.
 
 If CompLock's own files are missing, open the CompLock app, choose the pack again and press Update while **Deadlock is closed**, then run this fixer again.
+
+## "Failed to load rendersystemdx11.dll"
+
+This error usually means a proxy DLL (most often `dxgi.dll` from AMD-NR / OptiScaler) is still in `game\bin\win64`, or `rendersystemdx11.dll` itself is missing or damaged.
+
+1. Run `Fix-DeadlockMods.cmd` and choose **3** (repair CompLock + disable AMD-NR). This moves proxy DLLs and AMD-NR files to backup.
+2. In Steam: **Deadlock > Properties > Installed Files > Verify integrity of game files**. That restores `rendersystemdx11.dll` if it is missing or damaged.
+3. Steam Verify resets `gameinfo.gi`, so run `Fix-DeadlockMods.cmd` again and choose **2** or **3** to re-enable the CompLock addons path.
+4. Launch Deadlock. If it starts, you can reinstall the current official AMDNR Launcher later while Deadlock is closed.
 
 ## Command line
 

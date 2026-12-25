@@ -22,7 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:Version = '1.0.0'
+$script:Version = '1.0.2'
 $script:DryRun = [bool]$DryRun
 $script:BackupRoot = Join-Path $env:LOCALAPPDATA 'DeadlockModFixer\backups'
 $script:LogFile = Join-Path $env:LOCALAPPDATA 'DeadlockModFixer\last-run.log'
@@ -697,6 +697,7 @@ function Get-AmdNrInventory {
     }
 
     $proxies = @()
+    $unknownProxies = @()
     $candidateNames = @('dxgi.dll', 'd3d12.dll', 'winmm.dll', 'version.dll', 'dbghelp.dll', 'winhttp.dll', 'dinput8.dll')
     foreach ($name in $candidateNames) {
         $full = Join-Path $win64 $name
@@ -705,13 +706,17 @@ function Get-AmdNrInventory {
             try {
                 $isAmd = [DeadlockModFixer.VpkReader]::FileContains($full, 'OptiScaler') -or [DeadlockModFixer.VpkReader]::FileContains($full, 'AMDNR')
             } catch { }
+            $kind = 'Proxy DLL (unconfirmed)'
             if ($isAmd) {
                 $proxies += $name
-                $key = $name.ToLowerInvariant()
-                if (-not $seen.ContainsKey($key)) {
-                    $seen[$key] = $true
-                    $items += [pscustomobject]@{ Name = $name; FullName = $full; IsDirectory = $false; Kind = 'AMD-NR proxy' }
-                }
+                $kind = 'AMD-NR proxy'
+            } else {
+                $unknownProxies += $name
+            }
+            $key = $name.ToLowerInvariant()
+            if (-not $seen.ContainsKey($key)) {
+                $seen[$key] = $true
+                $items += [pscustomobject]@{ Name = $name; FullName = $full; IsDirectory = $false; Kind = $kind }
             }
         }
     }
@@ -752,14 +757,16 @@ function Get-AmdNrInventory {
         $isDir = $item.PSIsContainer
         $kind = 'AMD-NR file'
         if ($proxies -contains $name) { $kind = 'AMD-NR proxy' }
+        elseif ($unknownProxies -contains $name) { $kind = 'Proxy DLL (unconfirmed)' }
         $items += [pscustomobject]@{ Name = $name; FullName = $full; IsDirectory = $isDir; Kind = $kind }
     }
 
     return [pscustomobject]@{
-        Installed = ($items.Count -gt 0)
-        Proxies   = $proxies
-        Items     = $items
-        Sidecar   = $sidecar
+        Installed      = ($items.Count -gt 0)
+        Proxies        = $proxies
+        UnknownProxies = $unknownProxies
+        Items          = $items
+        Sidecar        = $sidecar
     }
 }
 
@@ -769,7 +776,12 @@ function Invoke-DisableAmdNr {
         Write-Log 'No AMD-NR / OptiScaler files were found in game\bin\win64.' 'OK'
         return
     }
-    Write-Log ("AMD-NR detected (proxies: {0})" -f ($(if ($Inventory.Proxies.Count -gt 0) { $Inventory.Proxies -join ', ' } else { 'none' })))
+    $proxyAll = @()
+    $proxyAll += @($Inventory.Proxies)
+    $proxyAll += @($Inventory.UnknownProxies)
+    $proxyText = 'none'
+    if ($proxyAll.Count -gt 0) { $proxyText = $proxyAll -join ', ' }
+    Write-Log ("AMD-NR / proxy files detected (proxy: {0})" -f $proxyText)
     if ($script:DryRun) {
         Write-Log ('[DRY RUN] Would move these AMD-NR items to backup: {0}' -f (($Inventory.Items | ForEach-Object { $_.Name }) -join ', ')) 'PLAN'
         return
@@ -792,6 +804,13 @@ function Show-Diagnosis {
         Write-Log ("client.dll: {0} bytes, modified {1}" -f $ci.Length, $ci.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
     }
     if (Test-IsGameRunning) { Write-Log 'Deadlock is currently running.' 'WARN' }
+
+    $renderDll = [System.IO.Path]::Combine($Game, 'game\bin\win64\rendersystemdx11.dll')
+    if (-not (Test-Path -LiteralPath $renderDll -PathType Leaf)) {
+        Write-Log 'rendersystemdx11.dll is MISSING. Verify Deadlock files in Steam: Properties > Installed Files > Verify integrity.' 'ERR'
+    } elseif ((Get-Item -LiteralPath $renderDll).Length -lt 100000) {
+        Write-Log ('rendersystemdx11.dll looks damaged ({0} bytes). Verify Deadlock files in Steam.' -f (Get-Item -LiteralPath $renderDll).Length) 'WARN'
+    }
 
     $plan = Get-CompLockPlan -Game $Game
     Write-Log 'CompLock status:' 'INFO'
@@ -824,12 +843,18 @@ function Show-Diagnosis {
         Write-Log '  no AMD-NR / OptiScaler files found.'
         return [pscustomobject]@{ CompLock = $plan; AmdNr = $amd }
     }
+    $proxyAll = @()
+    $proxyAll += @($amd.Proxies)
+    $proxyAll += @($amd.UnknownProxies)
     $proxyText = 'none'
-    if ($amd.Proxies.Count -gt 0) { $proxyText = $amd.Proxies -join ', ' }
+    if ($proxyAll.Count -gt 0) { $proxyText = $proxyAll -join ', ' }
     Write-Log ("  files found: {0}" -f $amd.Items.Count)
     Write-Log ("  proxy DLL(s): {0}" -f $proxyText)
+    if ($amd.UnknownProxies.Count -gt 0) {
+        Write-Log ("  unconfirmed proxy DLL(s): {0}  (usually leftover AMD-NR/OptiScaler proxies; can cause rendersystemdx11.dll load errors)" -f ($amd.UnknownProxies -join ', ')) 'WARN'
+    }
     Write-Log ("  items: {0}" -f (($amd.Items | ForEach-Object { $_.Name }) -join ', '))
-    if ($amd.Sidecar -and $amd.Proxies.Count -eq 0) {
+    if ($amd.Sidecar -and $proxyAll.Count -eq 0) {
         Write-Log '  partial install: sidecar files exist but no proxy DLL is present.' 'WARN'
     }
     return [pscustomobject]@{ CompLock = $plan; AmdNr = $amd }
@@ -854,10 +879,16 @@ function Invoke-Repair {
     } elseif ($DisableAmdNr) {
         Invoke-DisableAmdNr -Inventory $amd
     } else {
+        $proxyAll = @()
+        $proxyAll += @($amd.Proxies)
+        $proxyAll += @($amd.UnknownProxies)
         $proxyText = 'none'
-        if ($amd.Proxies.Count -gt 0) { $proxyText = $amd.Proxies -join ', ' }
-        Write-Log ("AMD-NR detected (proxy: {0}); keeping it. If the game still crashes, run option 3 or reinstall AMD-NR." -f $proxyText) 'INFO'
-        if ($amd.Sidecar -and $amd.Proxies.Count -eq 0) {
+        if ($proxyAll.Count -gt 0) { $proxyText = $proxyAll -join ', ' }
+        Write-Log ("AMD-NR / proxy files detected (proxy: {0}); keeping them. If the game still crashes or says rendersystemdx11.dll failed to load, run option 3." -f $proxyText) 'INFO'
+        if ($amd.UnknownProxies.Count -gt 0) {
+            Write-Log ("Unconfirmed proxy DLL(s) present: {0}. These can cause rendersystemdx11.dll to fail; option 3 moves them to backup." -f ($amd.UnknownProxies -join ', ')) 'WARN'
+        }
+        if ($amd.Sidecar -and $proxyAll.Count -eq 0) {
             Write-Log 'AMD-NR looks partial (no proxy DLL). Use option 3 to disable its leftovers, then reinstall AMD-NR with Deadlock closed.' 'WARN'
         }
     }
